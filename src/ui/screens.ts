@@ -12,11 +12,24 @@ export function home(app: App): void {
       h('h1', {}, 'Paw', h('i', {}, 'n'), 'ch'),
       h('p', { class: 'tag' }, 'Chess where every capture is a fight. Pick up the pieces with your hand, a mouse or a finger.'),
       h('div', { class: 'stackv' },
-        button('Fight the computer', () => npcDialog(app), 'primary'),
-        button('Play a friend online', () => app.online.lobby()),
+        button('Fight the computer', () => askWebcam(app, () => npcDialog(app)), 'primary'),
+        button('Play a friend online', () => askWebcam(app, () => app.online.lobby())),
         app.online.resumeButton(),
         button('Settings', () => settingsDialog(app)),
         button('Credits and source code', () => creditsDialog(app), 'ghost')),
+    ],
+  });
+}
+
+/** Asked before every game. The camera itself starts with the game, not while choosing a level or waiting for a friend. */
+export function askWebcam(app: App, next: () => void, dismissible = true): void {
+  if (!navigator.mediaDevices?.getUserMedia) return next();
+  const pick = (webcam: boolean) => () => { app.wantHand = webcam; app.dialogs.close('webcam'); next(); };
+  app.dialogs.show({
+    kind: 'webcam', title: 'Play with your hand?', dismissible, body: [
+      h('p', {}, 'Your webcam can follow your hand, so you pinch to pick up pieces. You can switch at any time with the Hand button.'),
+      h('p', { class: 'muted' }, 'The camera is on only while you play this way. The video is read on this device and never leaves it.'),
+      h('div', { class: 'actions' }, button('Use my webcam', pick(true), 'primary'), button('Mouse or touch', pick(false))),
     ],
   });
 }

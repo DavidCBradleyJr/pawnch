@@ -136,6 +136,9 @@ export class App {
     return !!m && !m.game.result && m.mine.includes(m.game.turn) && (m.kind !== 'net' || this.online.connected);
   }
 
+  /** The player chose the webcam for the next game. */
+  wantHand = false;
+
   begin(match: Match, side: Color): void {
     this.endMatch();
     this.match = match;
@@ -153,6 +156,8 @@ export class App {
     this.layout();
     this.refresh();
     if (match.game.result) this.onOver();
+    else if (this.wantHand) void this.hand.enable();
+    this.wantHand = false;
   }
   private offs: (() => void)[] = [];
 
@@ -203,6 +208,8 @@ export class App {
   }
 
   quitToMenu(): void {
+    this.wantHand = false;
+    this.hand.disable();
     this.online.leave();
     this.endMatch();
     this.hud.show(false);

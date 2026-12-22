@@ -174,3 +174,23 @@ test('calibrating is a choice when hand mode starts, and a saved calibration can
   await page.getByRole('button', { name: 'Use standard hand settings' }).click();
   expect(await page.evaluate(() => window.pawnch.settings.values.calibration)).toBeNull();
 });
+
+test('starting a game asks about the webcam, and the camera runs only during the game', async ({ page }) => {
+  await open(page);
+  const on = () => page.evaluate(() => window.pawnch.hand.enabled);
+  await page.getByRole('button', { name: 'Fight the computer' }).click();
+  await page.getByRole('button', { name: 'Use my webcam' }).click();
+  expect(await on()).toBe(false);
+  await page.getByRole('button', { name: 'Start' }).click();
+  expect(await on()).toBe(true);
+  await page.evaluate(() => window.pawnch.quitToMenu());
+  expect(await on()).toBe(false);
+  await page.getByRole('button', { name: 'Fight the computer' }).click();
+  await page.getByRole('button', { name: 'Mouse or touch' }).click();
+  await page.getByRole('button', { name: 'Start' }).click();
+  expect(await on()).toBe(false);
+  await page.evaluate(() => window.pawnch.quitToMenu());
+  await page.getByRole('button', { name: 'Play a friend online' }).click();
+  await page.getByRole('button', { name: 'Use my webcam' }).click();
+  await expect(page.getByRole('button', { name: 'Create a room' })).toBeVisible();
+});

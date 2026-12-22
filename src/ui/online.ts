@@ -12,6 +12,7 @@ import { Session, type LinkState, type NetMatch, type Saved } from '../net/sessi
 import { CARRY_HEIGHT } from '../render/board-view';
 import { HEIGHT } from '../render/pieces/warriors';
 import { button, h, segmented } from './dom';
+import { askWebcam } from './screens';
 
 export const EMOTES = ['👏', '😮', '😂', '🔥', '🤔', '🤝'];
 const CLOCKS: [string, string, TimeControl | null][] = [
@@ -85,7 +86,9 @@ export class Online {
       const locks = await navigator.locks?.query().catch(() => null);
       host = !!locks && !locks.held?.some((l) => l.name === keyOf(code, true));
     }
-    void this.enter(code, host);
+    // Someone following a friend's link gets the same question as everyone else. A refresh goes straight back in.
+    if (seat?.startsWith(code) || read(code, true) || read(code, false)) void this.enter(code, host);
+    else askWebcam(this.app, () => { void this.enter(code, false); }, false);
   }
 
   // ---- screens -------------------------------------------------------------
@@ -231,7 +234,7 @@ export class Online {
   /** A button for the home screen when there is a game to go back to. */
   resumeButton(): Node | '' {
     const s = unfinished();
-    return s ? button(`Return to your game in room ${s.code}`, () => { void this.enter(s.code, s.host); }) : '';
+    return s ? button(`Return to your game in room ${s.code}`, () => askWebcam(this.app, () => { void this.enter(s.code, s.host); })) : '';
   }
 
   // ---- every frame -----------------------------------------------------------

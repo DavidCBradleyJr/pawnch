@@ -15,12 +15,12 @@ const open: typeof openPage = async (page, ...rest) => {
 async function pair(browser: Browser, clock = 'No clock'): Promise<{ a: Page; b: Page; code: string; errors: string[] }> {
   const a = await (await browser.newContext()).newPage(), b = await (await browser.newContext()).newPage();
   const errors = await open(a, {}, PATH), more = await open(b, {}, PATH);
-  await a.getByRole('button', { name: 'Play a friend online' }).click();
+  await a.getByRole('button', { name: 'Play a friend online' }).click(); await a.getByRole('button', { name: 'Mouse or touch' }).click();
   await a.getByText('White', { exact: true }).click(); await a.getByText(clock, { exact: true }).click();
   await a.getByRole('button', { name: 'Create a room' }).click();
   const code = (await a.locator('.code').textContent())!;
   expect(code).toMatch(/^[A-Z2-9]{6}$/);
-  await b.getByRole('button', { name: 'Play a friend online' }).click();
+  await b.getByRole('button', { name: 'Play a friend online' }).click(); await b.getByRole('button', { name: 'Mouse or touch' }).click();
   await b.getByLabel('Or join with a code').fill(code.toLowerCase());
   await b.getByRole('button', { name: 'Join' }).click();
   for (const p of [a, b]) await connected(p);
@@ -72,6 +72,7 @@ test('the opponent is seen carrying a piece, and a third player finds the room f
   expect(await b.evaluate(() => pawnch.match.game.ply)).toBe(0);
   const c = await (await browser.newContext()).newPage();
   await open(c, {}, `${PATH}#room=${code}`);
+  await c.getByRole('button', { name: 'Mouse or touch' }).click();
   await expect(c.getByRole('heading', { name: 'Room full' })).toBeVisible({ timeout: 25000 });
   await a.mouse.up(); await both(a, b, 1);
   // Draw by agreement still works with a stranger at the door.

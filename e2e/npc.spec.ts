@@ -6,6 +6,7 @@ const ply = () => window.pawnch.match!.game.ply;
 test('the computer answers, and undo and hint work', async ({ page }) => {
   const errors = await open(page);
   await page.getByRole('button', { name: 'Fight the computer' }).click();
+  await page.getByRole('button', { name: 'Mouse or touch' }).click();
   await page.getByText('Medium').click();
   await page.getByRole('button', { name: 'Start' }).click();
   await page.evaluate(() => window.pawnch.interaction.emit('commit', { from: 'e2', to: 'e4' }));
