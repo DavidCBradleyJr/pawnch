@@ -1,0 +1,292 @@
+import { Game, other, type Color, type MoveInput, type MoveRecord, type Square } from './core/game';
+import { ChessClock, type TimeControl } from './core/clock';
+import { effectiveFights, SettingsStore, type Settings } from './core/settings';
+import { Interaction } from './input/interaction';
+import { KeyboardInput } from './input/keyboard';
+import { PointerInput } from './input/pointer';
+import type { InputEvent } from './input/types';
+import { BoardView } from './render/board-view';
+import { COLORBLIND, STANDARD } from './render/palette';
+import { Stage, type QualityLevel } from './render/stage';
+import { Dialogs } from './ui/dialogs';
+import { h } from './ui/dom';
+import { Hud, material, type HudAction } from './ui/hud';
+import { endText, home, promotionDialog, settingsDialog } from './ui/screens';
+
+export interface Player { name: string; note?: string }
+
+/** One game in progress. `mine` lists the colours this device controls. */
+export interface Match {
+  kind: 'local' | 'npc' | 'net';
+  game: Game;
+  mine: Color[];
+  players: Record<Color, Player>;
+  clock: ChessClock | null;
+}
+
+/** Connects the modules. Each one stays unaware of the others. */
+export class App {
+  readonly settings = new SettingsStore();
+  readonly stage: Stage;
+  readonly view: BoardView;
+  readonly interaction: Interaction;
+  readonly dialogs: Dialogs;
+  readonly hud: Hud;
+  readonly keyboard: KeyboardInput;
+  match: Match | null = null;
+  private toasts = h('div', { class: 'toasts', role: 'alert' });
+  private last = performance.now();
+
+  constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
+    const palette = this.settings.values.colorblind ? COLORBLIND : STANDARD;
+    this.stage = new Stage(canvas, palette);
+    this.view = new BoardView(this.stage, palette);
+    this.dialogs = new Dialogs(ui);
+    this.hud = new Hud(ui, (a) => this.action(a));
+    ui.append(this.toasts);
+
+    this.interaction = new Interaction({
+      // Nothing can be picked up while a fight covers the board. A tap skips the fight.
+      legal: () => (this.myTurn && !this.view.fighting ? this.match!.game.legal : []),
+      confirmMoves: () => this.settings.values.confirmMoves,
+    });
+    this.interaction.on('commit', (m) => this.play(m));
+    this.interaction.on('promotion', () => promotionDialog(this));
+    this.interaction.on('confirm', () => this.askConfirm());
+
+    const sink = (e: InputEvent) => this.interaction.handle(e);
+    this.keyboard = new KeyboardInput({
+      enabled: () => !!this.match && !this.dialogs.open,
+      side: () => this.stage.side,
+      isHolding: () => !!this.interaction.held,
+      intercept: () => this.skipFight(),
+      active: () => undefined,
+    }, sink);
+    new PointerInput(canvas, {
+      boardPoint: (x, y) => this.stage.boardPoint(x, y),
+      pickPiece: (x, y, f) => this.view.pick(x, y, f),
+      orbit: (dx, dy) => this.stage.orbit(dx, dy),
+      zoom: (f) => this.stage.zoom(f),
+    }, {
+      interesting: (sq) => this.interesting(sq),
+      isHolding: () => !!this.interaction.held,
+      intercept: (phase) => this.view.fighting && (phase === 'up' ? this.skipFight() : true),
+      active: () => { this.keyboard.cursor = null; },
+    }, sink);
+
+    this.view.on('settled', () => this.refresh());
+    this.settings.on('change', (k) => this.applySetting(k));
+    addEventListener('resize', () => this.layout());
+    document.addEventListener('visibilitychange', () => { this.last = performance.now(); });
+    for (const k of ['view', 'quality'] as const) this.applySetting(k);
+    this.showBoard(new Game());
+  }
+
+  start(): void {
+    this.layout();
+    home(this);
+    this.stage.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  // ---- match -------------------------------------------------------------
+
+  get myTurn(): boolean {
+    const m = this.match;
+    return !!m && !m.game.result && m.mine.includes(m.game.turn);
+  }
+
+  begin(match: Match, side: Color): void {
+    this.endMatch();
+    this.match = match;
+    this.dialogs.closeAll();
+    this.stage.setSide(side);
+    this.showBoard(match.game);
+    match.game.on('move', (rec) => this.onMove(rec));
+    match.game.on('reset', () => { this.showBoard(match.game); this.interaction.refresh(); });
+    match.game.on('over', () => this.onOver());
+    this.hud.show(true);
+    this.layout();
+    this.refresh();
+  }
+
+  startLocal(fen?: string, control?: TimeControl): void {
+    this.begin({ kind: 'local', game: new Game(fen), mine: ['w', 'b'], players: { w: { name: 'White' }, b: { name: 'Black' } }, clock: control ? new ChessClock(control) : null }, 'w');
+  }
+
+  endMatch(): void {
+    if (!this.match) return;
+    this.interaction.abandon();
+    this.match.clock?.stop();
+    this.match = null;
+    this.view.finish();
+    this.view.hint = null;
+    this.view.remote = null;
+  }
+
+  quitToMenu(): void {
+    this.endMatch();
+    this.hud.show(false);
+    this.dialogs.closeAll();
+    this.layout();
+    home(this);
+  }
+
+  private play(m: MoveInput): void { this.match?.game.move(m); }
+
+  private onMove(rec: MoveRecord): void {
+    const m = this.match!;
+    m.clock?.moved(rec.color, !!rec.captured);
+    this.view.hint = null;
+    this.view.applyMove(rec);
+    this.interaction.refresh();
+    this.refresh();
+  }
+
+  private onOver(): void {
+    this.match?.clock?.stop();
+    this.interaction.abandon();
+    this.refresh();
+    const result = this.match!.game.result!;
+    const match = this.match;
+    const show = () => { if (this.match === match) this.dialogs.show({ kind: 'over', body: endText(this, result) }); };
+    if (this.view.busy) { const off = this.view.on('settled', () => { off(); setTimeout(show, 700); }); } else setTimeout(show, 700);
+  }
+
+  private showBoard(g: Game): void { this.view.sync(g.board()); this.refresh(); }
+
+  /** Brings the decorations and HUD in line with the game. Cheap enough to call often. */
+  refresh(): void {
+    const m = this.match;
+    if (!m) { this.view.status = { last: null, checked: null, responders: [] }; return; }
+    const g = m.game, checked = g.inCheck && !this.view.fighting;
+    this.view.status = {
+      last: g.last ?? null,
+      checked: checked ? g.kingSquare(g.turn) : null,
+      responders: checked && this.myTurn ? [...new Set(g.legal.map((l) => l.from))] : [],
+    };
+    const mat = material(g.history);
+    const corner = (c: Color) => ({ ...m.players[c], clock: m.clock ? m.clock.remaining(c) : null, active: !g.result && g.turn === c, ...mat[c] });
+    this.hud.update({ side: this.stage.side, white: corner('w'), black: corner('b'), status: this.statusText(), moves: g.history, buttons: this.actions(), pressed: this.pressed() });
+  }
+
+  private statusText(): string {
+    const m = this.match!, g = m.game;
+    if (g.result) return g.result.winner ? `${g.result.winner === 'w' ? 'White' : 'Black'} wins` : 'Draw';
+    const who = m.kind === 'local' ? (g.turn === 'w' ? 'White to move' : 'Black to move') : this.myTurn ? 'Your move' : `${m.players[g.turn].name} to move`;
+    return g.inCheck ? `Check. ${who}` : who;
+  }
+
+  private actions(): Set<HudAction> {
+    const s = new Set<HudAction>(['view', 'settings', 'menu']);
+    if (this.match && !this.match.game.result) s.add('resign');
+    return s;
+  }
+  private pressed(): Set<HudAction> { return new Set(this.settings.values.view === 'top' ? ['view'] : []); }
+
+  action(a: HudAction): void {
+    const s = this.settings;
+    switch (a) {
+      case 'view': return s.set('view', s.values.view === 'top' ? 'arena' : 'top');
+      case 'settings': return settingsDialog(this);
+      case 'menu': return this.askMenu();
+      case 'resign': return this.askResign();
+    }
+  }
+
+  // ---- questions ---------------------------------------------------------
+
+  ask(kind: string, title: string, text: string, choices: [string, () => void, string?][]): void {
+    this.dialogs.show({ kind, title, dismissible: false, body: [h('p', {}, text), h('div', { class: 'actions' }, choices.map(([label, fn, cls]) =>
+      h('button', { type: 'button', class: `btn ${cls ?? ''}`, onclick: () => { this.dialogs.close(kind); fn(); } }, label)))] });
+  }
+
+  private askConfirm(): void {
+    const { from, to } = this.interaction.pending!;
+    this.ask('confirm', `Play ${from} to ${to}?`, '', [['Play it', () => this.interaction.confirm(), 'primary'], ['Take it back', () => this.interaction.abandon()]]);
+  }
+  private askResign(): void {
+    this.ask('resign', 'Resign this game?', 'Your opponent gets the win.', [
+      ['Resign', () => this.resign(), 'primary'], ['Keep playing', () => undefined]]);
+  }
+  private askMenu(): void {
+    if (!this.match || this.match.game.result) return this.quitToMenu();
+    this.ask('leave', 'Leave this game?', this.match.kind === 'net' ? 'Your opponent will see you disconnect. You can come back with the same link.' : 'This game will not be saved.', [
+      ['Leave', () => this.quitToMenu(), 'primary'], ['Stay', () => undefined]]);
+  }
+  protected resign(): void {
+    const m = this.match;
+    if (!m) return;
+    const loser = m.mine.length === 1 ? m.mine[0] : m.game.turn;
+    m.game.end({ winner: other(loser), reason: 'resign' });
+  }
+
+  toast(text: string, bad = false, ms = 3600): void {
+    const t = h('div', { class: bad ? 'toast bad' : 'toast' }, text);
+    this.toasts.append(t);
+    if (this.toasts.children.length > 3) this.toasts.firstElementChild!.remove();
+    setTimeout(() => t.remove(), ms);
+  }
+
+  // ---- input helpers -----------------------------------------------------
+
+  private interesting(sq: Square): boolean {
+    const i = this.interaction;
+    if (i.held?.selected && i.held.moves.some((m) => m.to === sq)) return true;
+    return this.myTurn && !this.view.fighting && this.match!.game.legalFrom(sq).length > 0;
+  }
+
+  private skipFight(): boolean {
+    if (!this.view.fighting) return false;
+    this.view.skipFight();
+    return true;
+  }
+
+  // ---- settings and frame ------------------------------------------------
+
+  private applySetting(k: keyof Settings): void {
+    const v = this.settings.values;
+    if (k === 'colorblind') this.view.setPalette(v.colorblind ? COLORBLIND : STANDARD);
+    if (k === 'view') this.updateCamera();
+    if (k === 'quality') {
+      const phone = matchMedia('(pointer: coarse)').matches;
+      const fixed = { low: 0, medium: 1, high: 2 }[v.quality as string] as QualityLevel | undefined;
+      this.stage.setQuality(fixed ?? (phone ? 1 : 2), fixed !== undefined);
+    }
+    this.refresh();
+  }
+  get fights() { return effectiveFights(this.settings.values); }
+
+  private updateCamera(): void {
+    const top = this.settings.values.view === 'top';
+    this.stage.setMode(top ? 'top' : 'arena');
+    this.view.setFlat(top);
+  }
+
+  layout(): void { this.stage.insets = this.hud.insets(); this.stage.resize(); }
+
+  private frame(): void {
+    const now = performance.now(), ms = now - this.last;
+    this.last = now;
+    const dt = Math.min(ms / 1000, 0.1), t = now / 1000;
+    this.stage.adapt(ms, matchMedia('(pointer: coarse)').matches ? 30 : 52);
+    this.tick(dt, t);
+    this.stage.render();
+  }
+
+  private tick(dt: number, t: number): void {
+    const m = this.match;
+    if (m?.clock && !m.game.result) this.tickClock(m, m.clock);
+    this.view.keyboardCursor = this.keyboard.cursor;
+    this.view.update(dt, t, this.interaction);
+    if (!m) this.stage.orbit(-dt * 12, 0);
+    this.stage.update(dt, t);
+  }
+
+  private tickClock(m: Match, clock: ChessClock): void {
+    for (const c of ['w', 'b'] as const) {
+      const left = clock.remaining(c);
+      this.hud.setClock(c, left);
+      if (left <= 0) m.game.end({ winner: m.game.bareKing(other(c)) ? null : other(c), reason: 'time' });
+    }
+  }
+}

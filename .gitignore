@@ -1,0 +1,9 @@
+node_modules
+dist
+public/engine
+public/mediapipe
+public/LICENSE.txt
+test-results
+playwright-report
+.env
+.env.local

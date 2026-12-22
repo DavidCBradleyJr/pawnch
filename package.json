@@ -1,0 +1,37 @@
+{
+  "name": "pawnch",
+  "version": "0.1.0",
+  "description": "3D chess where every capture is a fight, played with your hand, mouse, finger or keyboard.",
+  "scripts": {
+    "assets": "node scripts/copy-assets.mjs",
+    "predev": "npm run assets",
+    "dev": "vite",
+    "prebuild": "npm run assets",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "@fontsource-variable/archivo": "5.3.1",
+    "@mediapipe/tasks-vision": "1.5.0",
+    "chess.js": "1.4.0",
+    "stockfish": "19.0.2",
+    "three": "0.188.0",
+    "trystero": "0.27.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "@types/three": "0.188.0",
+    "@types/ws": "8.18.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2",
+    "ws": "8.23.4"
+  },
+  "private": true,
+  "type": "module"
+}
