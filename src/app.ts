@@ -1,3 +1,4 @@
+import { Director } from './anim/director';
 import { Game, other, type Color, type MoveInput, type MoveRecord, type Square } from './core/game';
 import { ChessClock, type TimeControl } from './core/clock';
 import { effectiveFights, SettingsStore, type Settings } from './core/settings';
@@ -32,6 +33,7 @@ export class App {
   readonly settings = new SettingsStore();
   readonly stage: Stage;
   readonly view: BoardView;
+  readonly director: Director;
   readonly interaction: Interaction;
   readonly dialogs: Dialogs;
   readonly hud: Hud;
@@ -42,15 +44,17 @@ export class App {
   /** Starts the same kind of game again. */
   again: () => void = () => home(this);
   private toasts = h('div', { class: 'toasts', role: 'alert' });
+  private prompt = h('div', { class: 'prompt', 'aria-hidden': 'true' }, 'Swipe to finish');
   private last = performance.now();
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
     const palette = this.settings.values.colorblind ? COLORBLIND : STANDARD;
     this.stage = new Stage(canvas, palette);
     this.view = new BoardView(this.stage, palette);
+    this.director = new Director(this.stage, this.view, () => this.fights);
     this.dialogs = new Dialogs(ui);
     this.hud = new Hud(ui, (a) => this.action(a));
-    ui.append(this.toasts);
+    ui.append(this.toasts, this.prompt);
 
     this.interaction = new Interaction({
       // Nothing can be picked up while a fight covers the board. A tap skips the fight.
@@ -61,7 +65,11 @@ export class App {
     this.interaction.on('promotion', () => promotionDialog(this));
     this.interaction.on('confirm', () => this.askConfirm());
 
-    const sink = (e: InputEvent) => this.interaction.handle(e);
+    const sink = (e: InputEvent) => {
+      // A pinch is a hand's tap: it skips a fight.
+      if (e.source === 'hand' && e.type === 'grab' && this.skipFight()) return;
+      this.interaction.handle(e);
+    };
     this.keyboard = new KeyboardInput({
       enabled: () => !!this.match && !this.dialogs.open,
       side: () => this.stage.side,
@@ -78,7 +86,7 @@ export class App {
     }, {
       interesting: (sq) => this.interesting(sq),
       isHolding: () => !!this.interaction.held,
-      intercept: (phase) => this.view.fighting && (phase === 'up' ? this.skipFight() : true),
+      intercept: (phase, e) => this.fightGesture(phase, e.clientX, e.clientY),
       active: () => { this.keyboard.cursor = null; this.hand.standDown(); },
     }, sink);
 
@@ -107,6 +115,7 @@ export class App {
     this.endMatch();
     this.match = match;
     this.dialogs.closeAll();
+    this.director.reset();
     this.stage.setSide(side);
     this.showBoard(match.game);
     match.game.on('move', (rec) => this.onMove(rec));
@@ -289,6 +298,28 @@ export class App {
     return this.myTurn && !this.view.fighting && this.match!.game.legalFrom(sq).length > 0;
   }
 
+  /** While a fight plays, a tap skips it and a swipe can land the final blow. */
+  private fightGesture(phase: 'down' | 'move' | 'up', x: number, y: number): boolean {
+    if (!this.view.fighting) { this.gesture = null; return false; }
+    if (phase === 'down') this.gesture = { x, y, far: false };
+    const g = this.gesture;
+    if (!g) return true;
+    const dx = x - g.x, dy = y - g.y;
+    if (Math.hypot(dx, dy) > 14) g.far = true;
+    if (Math.hypot(dx, dy) > 45 && this.director.swipe(dx, dy)) { g.x = x; g.y = y; }
+    if (phase === 'up') { this.gesture = null; if (!g.far) this.skipFight(); }
+    return true;
+  }
+  private gesture: { x: number; y: number; far: boolean } | null = null;
+
+  /** A quick flick of the tracked hand counts as a swipe. */
+  private handSwipe(): void {
+    const v = this.hand.input.view, was = this.lastAim, flip = this.stage.side === 'w' ? 1 : -1;
+    this.lastAim = { ...v.aim };
+    if (this.director.swipeOpen && this.hand.active && !v.lost && v.speed > 12) this.director.swipe((v.aim.x - was.x) * flip, (v.aim.z - was.z) * flip);
+  }
+  private lastAim = { x: 0, z: 0 };
+
   private skipFight(): boolean {
     if (!this.view.fighting) return false;
     this.view.skipFight();
@@ -334,9 +365,12 @@ export class App {
     if (this.npc) this.view.remote = this.npc.update(dt, this.view.busy);
     this.view.extraShadows.length = 0;
     this.hand.update(dt, performance.now());
+    this.handSwipe();
     this.stage.orbitLocked = this.hand.active;
     this.view.keyboardCursor = this.keyboard.cursor;
     this.view.update(dt, t, this.interaction);
+    this.director.update(dt);
+    this.prompt.hidden = !(this.director.swipeOpen && this.director.roomy);
     if (!m) this.stage.orbit(-dt * 12, 0);
     this.stage.update(dt, t);
   }

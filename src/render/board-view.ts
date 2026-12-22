@@ -22,6 +22,9 @@ export interface PieceView {
   material: PieceMaterial;
   glide: { from: THREE.Vector3; t: number; dur: number; hop: number; sound: boolean; then?: () => void } | null;
   vel: THREE.Vector3;
+  /** A mated king lies on its side. */
+  fallen: boolean;
+  lean?: number;
 }
 
 /** Plays one capture. The board view starts it, updates it and can end it at any moment. */
@@ -31,6 +34,7 @@ export interface Performance {
   finish(): void;
 }
 export type FightStarter = (attacker: PieceView, victim: PieceView, rec: MoveRecord) => Performance | null;
+export type FinaleStarter = (attacker: PieceView, king: PieceView, rec: MoveRecord) => Performance | null;
 
 /** An opponent's piece carried live over the network, or by the NPC. */
 export interface RemoteHold { from: Square; x: number; z: number }
@@ -43,6 +47,7 @@ interface ViewEvents {
 }
 
 export const CARRY_HEIGHT = 0.5;
+const FALLEN = Math.PI / 2 * 0.98;
 
 /** Shows whatever the game says. Its own piece map changes at once; only the visuals take time. */
 export class BoardView extends Emitter<ViewEvents> {
@@ -50,6 +55,9 @@ export class BoardView extends Emitter<ViewEvents> {
   readonly markers: Markers;
   readonly group = new THREE.Group();
   startFight: FightStarter = () => null;
+  startFinale: FinaleStarter = () => null;
+  /** Which standing pieces should duck out of the camera's way. */
+  hidden: ((x: number, z: number) => boolean) | null = null;
   remote: RemoteHold | null = null;
   hint: { from: Square; to: Square } | null = null;
   /** Board state that is only decoration, refreshed by the app after each change. */
@@ -60,6 +68,9 @@ export class BoardView extends Emitter<ViewEvents> {
   private show: Performance | null = null;
   private current: MoveRecord | null = null;
   private flat = false;
+  private stars: PieceView[] = [];
+  /** Set while everything is being ended at once, so no new cinematic begins. */
+  private hurry = false;
 
   constructor(private stage: Stage, private palette: Palette) {
     super();
@@ -105,7 +116,7 @@ export class BoardView extends Emitter<ViewEvents> {
     const p = squareToPoint(square);
     root.position.set(p.x, 0, p.z);
     this.group.add(root);
-    const v: PieceView = { type, color, square, root, figure, token, material, glide: null, vel: new THREE.Vector3() };
+    const v: PieceView = { type, color, square, root, figure, token, material, glide: null, vel: new THREE.Vector3(), fallen: false };
     this.pieces.set(square, v);
     this.dress(v);
     return v;
@@ -120,6 +131,7 @@ export class BoardView extends Emitter<ViewEvents> {
   /** Matches the display to a full position, reusing pieces so undo looks like a move. */
   sync(list: Placement[], animate = true): void {
     this.finish();
+    for (const p of this.pieces.values()) p.fallen = false;
     const wanted = new Map(list.map((l) => [l.square, l]));
     const spare: PieceView[] = [];
     for (const [sq, p] of [...this.pieces]) {
@@ -151,9 +163,14 @@ export class BoardView extends Emitter<ViewEvents> {
     this.pieces.set(rec.to, mover);
     this.current = rec;
 
+    const settle = () => { if (this.current === rec) { this.current = null; this.emit('settled', rec); } };
     const done = () => {
-      if (rec.promotion) this.promote(mover, rec.promotion);
-      if (this.current === rec) { this.current = null; this.emit('settled', rec); }
+      const actor = rec.promotion ? this.promote(mover, rec.promotion) : mover;
+      const king = rec.checkmate ? [...this.pieces.values()].find((p) => p.type === 'k' && p.color !== rec.color) : undefined;
+      if (!king) return settle();
+      const perf = this.hurry ? null : this.startFinale(actor, king, rec);
+      if (!perf) { king.fallen = true; return settle(); }
+      this.perform(perf, [actor, king], () => { king.fallen = true; king.lean = king.root.rotation.z = FALLEN; settle(); });
     };
     if (rec.castle) {
       const rook = this.pieces.get(rec.castle.from);
@@ -165,25 +182,31 @@ export class BoardView extends Emitter<ViewEvents> {
       }
     }
     const perf = victim ? this.startFight(mover, victim, rec) : null;
-    if (perf && victim) {
-      let ended = false;
-      const end = () => { if (ended) return; ended = true; this.show = null; this.dispose(victim); this.rest(mover); for (const p of this.pieces.values()) this.dress(p); done(); };
-      this.show = {
-        update: (dt) => { if (perf.update(dt)) return true; end(); return false; },
-        finish: () => { perf.finish(); end(); },
-      };
-      for (const p of this.pieces.values()) this.dress(p);
-      this.dress(victim);
-      return;
-    }
+    if (perf && victim) return this.perform(perf, [mover, victim], () => { this.dispose(victim); done(); });
     if (victim) this.dispose(victim);
     const p = squareToPoint(rec.to), away = Math.hypot(mover.root.position.x - p.x, mover.root.position.z - p.z);
     const carried = away < 0.7;
     this.glide(mover, carried ? 0.14 : 0.3 + Math.min(0.3, away * 0.05), carried ? 0 : rec.piece === 'n' ? 0.9 : 0.35, true, done);
   }
 
+  private perform(perf: Performance, stars: PieceView[], then: () => void): void {
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      this.show = null; this.stars = [];
+      for (const p of stars) this.rest(p);
+      for (const p of this.pieces.values()) this.dress(p);
+      then();
+    };
+    this.stars = stars;
+    this.show = { update: (dt) => { if (perf.update(dt)) return true; end(); return false; }, finish: () => { perf.finish(); end(); } };
+    for (const p of [...this.pieces.values(), ...stars]) { p.glide = p.glide && stars.includes(p) ? null : p.glide; this.dress(p); }
+  }
+
   /** Ends every running animation right now, leaving the exact final position. */
   finish(): void {
+    this.hurry = true;
     this.show?.finish();
     for (const p of [...this.pieces.values()]) {
       const g = p.glide;
@@ -192,6 +215,7 @@ export class BoardView extends Emitter<ViewEvents> {
       this.rest(p);
       g.then?.();
     }
+    this.hurry = false;
   }
   skipFight(): void { this.show?.finish(); }
 
@@ -204,12 +228,13 @@ export class BoardView extends Emitter<ViewEvents> {
     p.vel.set(0, 0, 0);
   }
 
-  private promote(p: PieceView, to: PieceSymbol): void {
+  private promote(p: PieceView, to: PieceSymbol): PieceView {
     this.dispose(p);
     const fresh = this.spawn({ type: to, color: p.color, square: p.square });
     fresh.root.scale.setScalar(0.2);
     this.glide(fresh, 0.45, 0.25, false);
     this.emit('promoted', { square: p.square });
+    return fresh;
   }
 
   glide(p: PieceView, dur: number, hop: number, sound: boolean, then?: () => void): void {
@@ -236,7 +261,7 @@ export class BoardView extends Emitter<ViewEvents> {
   }
 
   update(dt: number, time: number, ui: Interaction): void {
-    if (this.show && !this.show.update(dt)) this.show = null;
+    this.show?.update(dt);
     const held = ui.held, chosen = held ?? (ui.pending ? { from: ui.pending.from, pos: squareToPoint(ui.pending.to), selected: false } : null);
     const shadows: { x: number; z: number; size: number; opacity: number }[] = [];
     const movers = new Set(this.status.responders);
@@ -246,10 +271,11 @@ export class BoardView extends Emitter<ViewEvents> {
       const glow = p.material.userData.uniforms.uGlow.value;
       const mine = chosen?.from === sq, remote = this.remote?.from === sq ? this.remote : null;
       if (p.glide) this.stepGlide(p, dt, home);
-      else if (!(this.show && p.square === this.current?.to)) {
+      else if (!this.stars.includes(p)) {
         let x = home.x, y = 0, z = home.z;
         if (mine && chosen) { x = chosen.pos.x; z = chosen.pos.z; y = chosen.selected ? 0.2 + Math.sin(time * 3) * 0.03 : CARRY_HEIGHT; }
         else if (remote) { x = remote.x; z = remote.z; y = CARRY_HEIGHT; }
+        if (this.show && this.hidden?.(home.x, home.z)) y = -HEIGHT[p.type] - 0.15;
         const k = damp(mine || remote ? 20 : 11, dt), ox = pos.x, oz = pos.z;
         pos.x += (x - pos.x) * k; pos.z += (z - pos.z) * k; pos.y += (y - pos.y) * damp(y > pos.y ? 14 : 12, dt);
         const lifted = clamp(pos.y / CARRY_HEIGHT, 0, 1);
@@ -258,6 +284,8 @@ export class BoardView extends Emitter<ViewEvents> {
         // Lean into the motion like something hanging from the fingers.
         p.root.rotation.x = clamp(p.vel.z * 0.05, -0.45, 0.45) * lifted;
         p.root.rotation.z = clamp(-p.vel.x * 0.05, -0.45, 0.45) * lifted;
+        if (p.fallen) { p.root.rotation.z = p.lean = (p.lean ?? 0) + (FALLEN - (p.lean ?? 0)) * damp(6, dt); pos.y = Math.max(pos.y, 0.17 * Math.min(1, p.lean / FALLEN)); }
+        else p.lean = 0;
       }
       if (pos.y > 0.04 && p.root.visible) shadows.push({ x: pos.x, z: pos.z, size: 0.95 - pos.y * 0.2, opacity: 0.62 - pos.y * 0.2 });
       if (mine) glow.set(this.palette.promotion).multiplyScalar(0.55);
