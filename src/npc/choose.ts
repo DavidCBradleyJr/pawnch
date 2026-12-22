@@ -52,7 +52,7 @@ function leavesQueen(fen: string, uci: string): boolean {
 export function chooseHuman(fen: string, a: Analysis, p: HumanProfile, random: () => number = Math.random): string {
   const board = new Chess(fen);
   const legal = new Map(board.moves({ verbose: true }).map((m) => [m.lan, m]));
-  const mates = [...legal.values()].filter((m) => new Chess(m.after).isCheckmate());
+  const mates = [...legal.values()].filter((m) => m.san.endsWith('#'));
   const sees = mates.length > 0 && random() < p.mateInOne;
   if (sees) return mates[Math.floor(random() * mates.length)].lan;
 

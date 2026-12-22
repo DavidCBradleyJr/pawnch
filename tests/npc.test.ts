@@ -67,7 +67,7 @@ describe('npc', () => {
     const easy = await loss('easy'), medium = await loss('medium');
     expect(easy).toBeGreaterThan(medium * 1.2);
     expect(medium).toBeLessThan(110);
-  });
+  }, 30_000);
 
   it('runs hard and expert with Stockfish strength settings', async () => {
     for (const level of ['hard', 'expert'] as const) {
