@@ -12,6 +12,8 @@ export function home(app: App): void {
       h('p', { class: 'tag' }, 'Chess where every capture is a fight. Pick up the pieces with your hand, a mouse or a finger.'),
       h('div', { class: 'stackv' },
         button('Fight the computer', () => npcDialog(app), 'primary'),
+        button('Play a friend online', () => app.online.lobby()),
+        app.online.resumeButton(),
         button('Settings', () => settingsDialog(app))),
     ],
   });
@@ -90,7 +92,7 @@ export function endText(app: App, r: GameResult): (Node | string)[] {
   const title = !r.winner ? 'Draw' : m.mine.length === 1 ? (m.mine[0] === r.winner ? 'You win' : 'You lose') : r.winner === 'w' ? 'White wins' : 'Black wins';
   return [
     h('h2', {}, title), h('p', { class: 'muted' }, REASON[r.reason].replace(/^./, (c) => c.toUpperCase())),
-    h('div', { class: 'actions' }, button('Play again', () => app.again(), 'primary'), button('Menu', () => app.quitToMenu())),
+    h('div', { class: 'actions' }, m.kind === 'net' ? button('Rematch, swap colors', () => app.again(), 'primary', { 'data-rematch': '' }) : button('Play again', () => app.again(), 'primary'), button('Menu', () => app.quitToMenu())),
     button('Look at the board', () => app.dialogs.close('over'), 'ghost'),
   ];
 }

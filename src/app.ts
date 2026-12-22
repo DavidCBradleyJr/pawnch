@@ -13,6 +13,8 @@ import { Stage, type QualityLevel } from './render/stage';
 import { Dialogs } from './ui/dialogs';
 import { h } from './ui/dom';
 import { Hud, material, type HudAction } from './ui/hud';
+import { Online } from './ui/online';
+import type { Presence } from './net/protocol';
 import { Npc } from './npc/npc';
 import type { Level } from './npc/choose';
 import { endText, home, promotionDialog, settingsDialog } from './ui/screens';
@@ -39,6 +41,7 @@ export class App {
   readonly hud: Hud;
   readonly keyboard: KeyboardInput;
   readonly hand: HandMode;
+  readonly online: Online;
   match: Match | null = null;
   private npc: Npc | null = null;
   /** Starts the same kind of game again. */
@@ -68,6 +71,7 @@ export class App {
     const sink = (e: InputEvent) => {
       // A pinch is a hand's tap: it skips a fight.
       if (e.source === 'hand' && e.type === 'grab' && this.skipFight()) return;
+      if (e.type !== 'grab') this.pointer = { at: e.point, time: performance.now() };
       this.interaction.handle(e);
     };
     this.keyboard = new KeyboardInput({
@@ -78,6 +82,7 @@ export class App {
       active: () => this.hand.standDown(),
     }, sink);
     this.hand = new HandMode(this, ui);
+    this.online = new Online(this, ui);
     new PointerInput(canvas, {
       boardPoint: (x, y) => this.stage.boardPoint(x, y),
       pickPiece: (x, y, f) => this.view.pick(x, y, f),
@@ -101,6 +106,7 @@ export class App {
   start(): void {
     this.layout();
     home(this);
+    void this.online.resumeFromAddress();
     this.stage.renderer.setAnimationLoop(() => this.frame());
   }
 
@@ -108,7 +114,7 @@ export class App {
 
   get myTurn(): boolean {
     const m = this.match;
-    return !!m && !m.game.result && m.mine.includes(m.game.turn);
+    return !!m && !m.game.result && m.mine.includes(m.game.turn) && (m.kind !== 'net' || this.online.connected);
   }
 
   begin(match: Match, side: Color): void {
@@ -118,13 +124,17 @@ export class App {
     this.director.reset();
     this.stage.setSide(side);
     this.showBoard(match.game);
-    match.game.on('move', (rec) => this.onMove(rec));
-    match.game.on('reset', () => { this.showBoard(match.game); this.interaction.refresh(); });
-    match.game.on('over', () => this.onOver());
+    this.offs = [
+      match.game.on('move', (rec) => this.onMove(rec)),
+      match.game.on('reset', () => { this.showBoard(match.game); this.interaction.refresh(); }),
+      match.game.on('over', () => this.onOver()),
+    ];
     this.hud.show(true);
     this.layout();
     this.refresh();
+    if (match.game.result) this.onOver();
   }
+  private offs: (() => void)[] = [];
 
   startLocal(fen?: string, control?: TimeControl): void {
     this.again = () => this.startLocal(fen, control);
@@ -161,8 +171,9 @@ export class App {
 
   endMatch(): void {
     if (!this.match) return;
+    for (const off of this.offs.splice(0)) off();
     this.interaction.abandon();
-    this.match.clock?.stop();
+    if (this.match.kind !== 'net') this.match.clock?.stop();
     this.npc?.dispose();
     this.npc = null;
     this.match = null;
@@ -172,6 +183,7 @@ export class App {
   }
 
   quitToMenu(): void {
+    this.online.leave();
     this.endMatch();
     this.hud.show(false);
     this.dialogs.closeAll();
@@ -179,11 +191,14 @@ export class App {
     home(this);
   }
 
-  private play(m: MoveInput): void { this.match?.game.move(m); }
+  private play(m: MoveInput): void {
+    if (this.match?.kind === 'net') this.online.session?.play(m);
+    else this.match?.game.move(m);
+  }
 
   private onMove(rec: MoveRecord): void {
     const m = this.match!;
-    m.clock?.moved(rec.color, !!rec.captured);
+    if (m.kind !== 'net') m.clock?.moved(rec.color, !!rec.captured);
     this.view.hint = null;
     this.view.applyMove(rec);
     this.interaction.refresh();
@@ -191,12 +206,12 @@ export class App {
   }
 
   private onOver(): void {
-    this.match?.clock?.stop();
+    if (this.match?.kind !== 'net') this.match?.clock?.stop();
     this.interaction.abandon();
     this.refresh();
     const result = this.match!.game.result!;
     const match = this.match;
-    const show = () => { if (this.match === match) this.dialogs.show({ kind: 'over', body: endText(this, result) }); };
+    const show = () => { if (this.match === match) { this.dialogs.show({ kind: 'over', body: endText(this, result) }); this.online.rematchButton(); } };
     if (this.view.busy) { const off = this.view.on('settled', () => { off(); setTimeout(show, 700); }); } else setTimeout(show, 700);
   }
 
@@ -219,6 +234,7 @@ export class App {
 
   private statusText(): string {
     const m = this.match!, g = m.game;
+    if (m.kind === 'net' && !g.result && !this.online.connected) return 'Waiting for connection';
     if (g.result) return g.result.winner ? `${g.result.winner === 'w' ? 'White' : 'Black'} wins` : 'Draw';
     const who = m.kind === 'npc' && !this.myTurn ? 'Computer is thinking' : m.kind === 'local' ? (g.turn === 'w' ? 'White to move' : 'Black to move') : this.myTurn ? 'Your move' : `${m.players[g.turn].name} to move`;
     return g.inCheck ? `Check. ${who}` : who;
@@ -229,6 +245,7 @@ export class App {
     const m = this.match;
     if (!m) return s;
     if (!m.game.result) s.add('resign');
+    if (m.kind === 'net' && this.online.connected) { s.add('emote'); if (!m.game.result) s.add('draw'); }
     if (m.kind === 'npc' && m.game.ply > (m.mine[0] === 'w' ? 0 : 1)) s.add('undo');
     if (m.kind === 'npc' && this.myTurn) s.add('hint');
     return s;
@@ -251,6 +268,8 @@ export class App {
       case 'settings': return settingsDialog(this);
       case 'menu': return this.askMenu();
       case 'resign': return this.askResign();
+      case 'draw': return this.online.session?.offerDraw();
+      case 'emote': return this.online.emotes();
       case 'undo': return this.undo();
       case 'hint': return void this.hint();
     }
@@ -273,15 +292,26 @@ export class App {
   }
   private askMenu(): void {
     if (!this.match || this.match.game.result) return this.quitToMenu();
-    this.ask('leave', 'Leave this game?', this.match.kind === 'net' ? 'Your opponent will see you disconnect. You can come back with the same link.' : 'This game will not be saved.', [
+    this.ask('leave', 'Leave this game?', this.match.kind === 'net' ? 'You can come back to it from the menu or with the same link.' : 'This game will not be saved.', [
       ['Leave', () => this.quitToMenu(), 'primary'], ['Stay', () => undefined]]);
   }
   protected resign(): void {
     const m = this.match;
     if (!m) return;
+    if (m.kind === 'net') return this.online.session?.resign();
     const loser = m.mine.length === 1 ? m.mine[0] : m.game.turn;
     m.game.end({ winner: other(loser), reason: 'resign' });
   }
+
+  /** What this player's hand or pointer is doing, for the opponent to see. */
+  pointing(): Presence | null {
+    const i = this.interaction, h = i.held, round = (n: number) => Math.round(n * 100) / 100;
+    const hand = this.hand.active ? this.hand.input.view : null, shown = hand && hand.visible && !hand.lost;
+    const at = h && !h.selected ? h.pos : shown ? hand.aim : performance.now() - this.pointer.time < 4000 ? this.pointer.at : null;
+    if (!at) return null;
+    return { x: round(at.x), z: round(at.z), ...(h && !h.selected ? { from: h.from } : {}), ...(shown ? { hand: hand.shape.flatMap((p) => [round(p.x), round(p.y)]), pinch: round(hand.pinch) } : {}) };
+  }
+  private pointer: { at: { x: number; z: number } | null; time: number } = { at: null, time: 0 };
 
   toast(text: string, bad = false, ms = 3600): void {
     const t = h('div', { class: bad ? 'toast bad' : 'toast' }, text);
@@ -362,6 +392,7 @@ export class App {
   private tick(dt: number, t: number): void {
     const m = this.match;
     if (m?.clock && !m.game.result) this.tickClock(m, m.clock);
+    this.online.update(dt, t);
     if (this.npc) this.view.remote = this.npc.update(dt, this.view.busy);
     this.view.extraShadows.length = 0;
     this.hand.update(dt, performance.now());
@@ -379,7 +410,7 @@ export class App {
     for (const c of ['w', 'b'] as const) {
       const left = clock.remaining(c);
       this.hud.setClock(c, left);
-      if (left <= 0) m.game.end({ winner: m.game.bareKing(other(c)) ? null : other(c), reason: 'time' });
+      if (left <= 0 && m.kind !== 'net') m.game.end({ winner: m.game.bareKing(other(c)) ? null : other(c), reason: 'time' });
     }
   }
 }

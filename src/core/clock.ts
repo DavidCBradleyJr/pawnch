@@ -24,6 +24,11 @@ export class ChessClock {
   start(color: Color, delay = 0): void { this.settle(); this.running = color; this.since = this.now() + delay; }
   stop(): void { this.settle(); this.running = null; }
 
+  /** Holds everything still, including any grace period, until `resume`. */
+  pause(): void { if (!this.running) return; this.held = this.grace; this.stop(); }
+  resume(turn: Color): void { this.start(turn, this.held); this.held = 0; }
+  private held = 0;
+
   remaining(color: Color): number {
     const used = this.running === color ? Math.max(0, this.now() - this.since) : 0;
     return Math.max(0, this.left[color] - used);

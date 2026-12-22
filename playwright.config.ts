@@ -14,5 +14,6 @@ export default defineConfig({
   },
   webServer: [
     { command: 'npm run build && npm run preview -- --port 4173 --strictPort', url: 'http://localhost:4173', reuseExistingServer: true, timeout: 180_000 },
+    { command: 'node e2e/relay.mjs 7447', port: 7447, reuseExistingServer: true },
   ],
 });
