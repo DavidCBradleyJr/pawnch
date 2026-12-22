@@ -109,7 +109,11 @@ export class Hud {
   /** How much of the screen the board should avoid. */
   insets(): { top: number; right: number; bottom: number; left: number } {
     if (this.el.hidden) return { top: 0, right: 0, bottom: 0, left: 0 };
-    const wide = innerWidth >= 900;
+    // A phone held sideways: names and moves sit in a column on the right, buttons along the bottom.
+    if (matchMedia('(max-height: 480px) and (min-width: 600px)').matches) {
+      return { top: 4, right: this.el.querySelector('.log')!.getBoundingClientRect().width + 4, bottom: innerHeight - this.el.querySelector('.bar')!.getBoundingClientRect().top + 4, left: 0 };
+    }
+    const wide = matchMedia('(min-width: 900px)').matches;
     if (wide) return { top: 12, right: 296, bottom: 84, left: 0 };
     const top = this.el.querySelector('.corner:not(.near)')!.getBoundingClientRect().bottom;
     const bottom = innerHeight - this.el.querySelector('.log')!.getBoundingClientRect().top;

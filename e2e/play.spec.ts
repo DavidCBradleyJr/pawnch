@@ -54,3 +54,18 @@ test('touch: drag a piece, orbit on empty space, pinch zoom', async ({ browser }
   expect(Math.abs((await page.evaluate(() => window.pawnch.stage.camera.position.x)) - before)).toBeGreaterThan(1);
   await context.close();
 });
+
+for (const [width, height] of [[844, 390], [932, 430], [390, 844], [1280, 720]] as const) {
+  test(`the whole board is in view and clear of the panels at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    await page.evaluate(() => window.pawnch.startLocal());
+    await still(page);
+    const covered = await page.locator('.hud > *:visible').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+    for (const sq of ['a1', 'h1', 'a8', 'h8']) {
+      const p = await xy(page, sq);
+      expect(p.x > 0 && p.y > 0 && p.x < width && p.y < height, `${sq} on screen`).toBe(true);
+      expect(covered.some((r) => p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom), `${sq} covered`).toBe(false);
+    }
+  });
+}
