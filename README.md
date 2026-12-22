@@ -33,7 +33,7 @@ The hand camera needs `https` or `localhost`. To try it on a phone, deploy the s
 
 | | Pick up and put down | Also |
 |---|---|---|
-| Hand | Pinch, move, open your fingers. Rest your elbow on the desk. | Three grab styles and a 15-second calibration, in settings |
+| Hand | Pinch, move, open your fingers. Rest your elbow on the desk. | Three grab styles, and an optional 15-second calibration |
 | Mouse | Drag, or click a piece and then a square | Drag empty space to orbit, scroll to zoom |
 | Touch | Drag, or tap a piece and then a square | Two fingers to zoom |
 | Keyboard | Arrow keys and Enter, Escape to let go | Any key skips a fight |

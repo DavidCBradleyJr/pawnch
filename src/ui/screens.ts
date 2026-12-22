@@ -71,6 +71,7 @@ export function settingsDialog(app: App): void {
       slider('Hand opacity', v.handOpacity, (x) => s.set('handOpacity', x), 0.05, 0.9),
       toggle('Camera preview', v.showCamera, (x) => s.set('showCamera', x)),
       button(v.calibration ? 'Calibrate again' : 'Calibrate', () => { app.dialogs.close('settings'); app.hand.calibrate(); }),
+      v.calibration ? button('Use standard hand settings', () => { s.set('calibration', null); app.dialogs.close('settings'); app.toast('Calibration cleared.'); }, 'ghost') : '',
       h('h3', {}, 'Display'),
       segmented('View', [['arena', 'Arena'], ['top', 'Top-down']], v.view, (x) => s.set('view', x)),
       toggle('Colorblind-safe colors', v.colorblind, (x) => s.set('colorblind', x)),

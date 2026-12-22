@@ -35,7 +35,6 @@ export class HandMode {
 
   private calibrator: Calibrator | null = null;
   private yielded = false;
-  private recalibrate = false;
   private mouseAt = -Infinity;
   private seenAt = -Infinity;
   private over: HTMLButtonElement | null = null;
@@ -59,21 +58,26 @@ export class HandMode {
     this.applySettings();
   }
 
-  /** Asks first, in plain words, before the browser's own camera prompt appears. */
-  toggle(): void {
-    if (this.enabled) return this.disable();
+  toggle(): void { if (this.enabled) this.disable(); else this.ask(); }
+
+  /** Asks first, in plain words, before the browser's own camera prompt appears. Calibrating is always the player's choice. */
+  private ask(calibrating = false): void {
+    const saved = !!this.app.settings.values.calibration;
+    const start = (label: string, calibrate: boolean, main: boolean) =>
+      h('button', { type: 'button', class: main ? 'btn primary' : 'btn', onclick: () => { this.app.dialogs.close('camera'); void this.enable(calibrate); } }, label);
     this.app.dialogs.show({
-      kind: 'camera', title: 'Play with your hand', body: [
+      kind: 'camera', title: calibrating ? 'Calibrate your hand' : 'Play with your hand', body: [
         h('p', {}, 'Rest your elbow on the desk, pinch a piece to pick it up, and open your fingers to put it down.'),
+        calibrating ? '' : h('p', {}, saved ? 'Your saved calibration will be used.' : 'You can start right away. Calibrating takes 15 seconds and fits the board to your own reach. It is also in Settings.'),
         h('p', { class: 'muted' }, 'Your camera is used only while hand mode is on. The video is read on this device and never leaves it.'),
-        h('div', { class: 'actions' },
-          h('button', { type: 'button', class: 'btn primary', onclick: () => { this.app.dialogs.close('camera'); void this.enable(); } }, 'Start camera'),
-          h('button', { type: 'button', class: 'btn', onclick: () => this.app.dialogs.close('camera') }, 'Not now')),
+        h('div', { class: 'actions' }, ...(calibrating
+          ? [start('Start camera and calibrate', true, true)]
+          : [start('Start playing', false, true), start(saved ? 'Calibrate again' : 'Calibrate first', true, false)])),
       ],
     });
   }
 
-  async enable(): Promise<boolean> {
+  async enable(calibrate = false): Promise<boolean> {
     if (this.enabled) return true;
     this.enabled = true;
     this.caption.textContent = 'Loading hand tracking';
@@ -86,7 +90,7 @@ export class HandMode {
       return false;
     }
     if (!this.enabled) return false;
-    if (!this.app.settings.values.calibration || this.recalibrate) this.calibrate();
+    if (calibrate) this.calibrate();
     return true;
   }
 
@@ -121,8 +125,7 @@ export class HandMode {
 
   calibrate(): void {
     // Still goes through the explanation and the player's own go-ahead before the camera starts.
-    if (!this.enabled) { this.recalibrate = true; this.toggle(); return; }
-    this.recalibrate = false;
+    if (!this.enabled) { this.ask(true); return; }
     this.app.dialogs.closeAll();
     this.input.reset();
     this.calibrator = new Calibrator();

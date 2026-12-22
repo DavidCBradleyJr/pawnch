@@ -128,7 +128,7 @@ test('camera refused: clear message, mouse still works', async ({ page }) => {
   const dialog = page.locator('[data-dialog=camera]');
   await expect(dialog).toHaveCSS('scale', 'none');
   expect(await dialog.boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize()! });
-  await page.getByRole('button', { name: 'Start camera' }).click();
+  await page.getByRole('button', { name: 'Start playing' }).click();
   await expect(page.getByText('The camera is blocked')).toBeVisible();
   expect(await page.evaluate(() => window.pawnch.hand.enabled)).toBe(false);
 });
@@ -136,15 +136,41 @@ test('camera refused: clear message, mouse still works', async ({ page }) => {
 test('real detector in the worker, and the camera stops with hand mode', async ({ page }) => {
   const external: string[] = [];
   page.on('request', (r) => { if (/^https?:/.test(r.url()) && !r.url().startsWith('http://localhost')) external.push(r.url()); });
-  const errors = await open(page, { calibration: { corners: [[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]], closed: 0.15, open: 0.8 } });
+  const errors = await open(page);
   await page.evaluate(() => window.pawnch.startLocal());
   await page.getByRole('button', { name: 'Hand' }).click();
-  await page.getByRole('button', { name: 'Start camera' }).click();
+  await page.getByRole('button', { name: 'Start playing' }).click();
   await page.waitForFunction(() => window.pawnch.hand.tracker.rate > 0, null, { timeout: 60_000 });
   expect(await page.evaluate(() => window.pawnch.hand.tracker.mode)).toContain('worker');
+  // Nobody is made to calibrate, and it is there for those who want it.
+  const guide = page.getByRole('dialog', { name: 'Calibrate your hand' });
+  await expect(guide).toHaveCount(0);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Calibrate', exact: true }).click();
+  await expect(guide).toBeVisible();
+  await guide.getByRole('button', { name: 'Skip' }).click();
+  await expect(guide).toHaveCount(0);
   await page.evaluate(() => { (window as never as { track: MediaStreamTrack }).track = window.pawnch.hand.tracker.media!.getTracks()[0]; });
   await page.getByRole('button', { name: 'Hand' }).click();
   expect(await page.evaluate(() => (window as never as { track: MediaStreamTrack }).track.readyState)).toBe('ended');
   expect(external).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('calibrating is a choice when hand mode starts, and a saved calibration can be cleared', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.pawnch.startLocal());
+  await page.getByRole('button', { name: 'Hand' }).click();
+  await page.getByRole('button', { name: 'Calibrate first' }).click();
+  await expect(page.getByRole('dialog', { name: 'Calibrate your hand' })).toBeVisible({ timeout: 60_000 });
+  await page.evaluate(() => {
+    window.pawnch.hand.disable();
+    window.pawnch.settings.set('calibration', { corners: [[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]], closed: 0.15, open: 0.8 });
+  });
+  await page.getByRole('button', { name: 'Hand' }).click();
+  await expect(page.getByText('Your saved calibration will be used')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Use standard hand settings' }).click();
+  expect(await page.evaluate(() => window.pawnch.settings.values.calibration)).toBeNull();
 });
