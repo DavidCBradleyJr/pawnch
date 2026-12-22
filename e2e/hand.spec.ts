@@ -124,6 +124,10 @@ test('camera refused: clear message, mouse still works', async ({ page }) => {
   await page.evaluate(() => window.pawnch.startLocal());
   await page.getByRole('button', { name: 'Hand' }).click();
   await expect(page.getByText('never leaves it')).toBeVisible();
+  // The mirroring is for the camera picture only, and the dimmed backdrop fills the page.
+  const dialog = page.locator('[data-dialog=camera]');
+  await expect(dialog).toHaveCSS('scale', 'none');
+  expect(await dialog.boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize()! });
   await page.getByRole('button', { name: 'Start camera' }).click();
   await expect(page.getByText('The camera is blocked')).toBeVisible();
   expect(await page.evaluate(() => window.pawnch.hand.enabled)).toBe(false);

@@ -52,7 +52,7 @@ export class HandMode {
     this.input.onPress = () => this.over?.click();
     this.tracker.onFrame = (f) => this.onFrame(f);
     this.tracker.onFatal = (m) => { this.disable(); app.toast(m, true, 8000); };
-    this.tracker.video.className = 'camera';
+    this.tracker.video.className = 'camera-feed';
     this.preview = h('div', { class: 'preview panel', hidden: true }, this.caption);
     ui.append(this.preview, this.cursor);
     app.stage.overlay.add(this.silhouette.mesh);
