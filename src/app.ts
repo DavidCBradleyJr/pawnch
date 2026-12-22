@@ -11,6 +11,8 @@ import { Stage, type QualityLevel } from './render/stage';
 import { Dialogs } from './ui/dialogs';
 import { h } from './ui/dom';
 import { Hud, material, type HudAction } from './ui/hud';
+import { Npc } from './npc/npc';
+import type { Level } from './npc/choose';
 import { endText, home, promotionDialog, settingsDialog } from './ui/screens';
 
 export interface Player { name: string; note?: string }
@@ -34,6 +36,9 @@ export class App {
   readonly hud: Hud;
   readonly keyboard: KeyboardInput;
   match: Match | null = null;
+  private npc: Npc | null = null;
+  /** Starts the same kind of game again. */
+  again: () => void = () => home(this);
   private toasts = h('div', { class: 'toasts', role: 'alert' });
   private last = performance.now();
 
@@ -110,13 +115,44 @@ export class App {
   }
 
   startLocal(fen?: string, control?: TimeControl): void {
+    this.again = () => this.startLocal(fen, control);
     this.begin({ kind: 'local', game: new Game(fen), mine: ['w', 'b'], players: { w: { name: 'White' }, b: { name: 'Black' } }, clock: control ? new ChessClock(control) : null }, 'w');
+  }
+
+  startNpc(level: Level, pick: Color | 'random'): void {
+    const mine: Color = pick === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : pick;
+    const game = new Game();
+    const label = level[0].toUpperCase() + level.slice(1);
+    const players = { [mine]: { name: 'You' }, [other(mine)]: { name: 'Computer', note: label } } as Record<Color, Player>;
+    this.begin({ kind: 'npc', game, mine: [mine], players, clock: null }, mine);
+    this.again = () => this.startNpc(level, pick);
+    this.npc = new Npc(game, other(mine), level, (m) => {
+      this.toast(`The chess engine stopped: ${m}. Start a new game to try again.`, true, 8000);
+    });
+    game.on('move', () => this.npc?.wake());
+    this.npc.wake();
+  }
+
+  private undo(): void {
+    this.interaction.abandon();
+    if (this.npc?.undo()) { this.view.hint = null; this.npc.wake(); }
+  }
+
+  private async hint(): Promise<void> {
+    const npc = this.npc, ply = this.match?.game.ply;
+    if (!npc || !this.myTurn) return;
+    try {
+      const m = await npc.hint();
+      if (this.npc === npc && this.match?.game.ply === ply) this.view.hint = m;
+    } catch { this.toast('No hint this time. The chess engine did not answer.', true); }
   }
 
   endMatch(): void {
     if (!this.match) return;
     this.interaction.abandon();
     this.match.clock?.stop();
+    this.npc?.dispose();
+    this.npc = null;
     this.match = null;
     this.view.finish();
     this.view.hint = null;
@@ -172,13 +208,17 @@ export class App {
   private statusText(): string {
     const m = this.match!, g = m.game;
     if (g.result) return g.result.winner ? `${g.result.winner === 'w' ? 'White' : 'Black'} wins` : 'Draw';
-    const who = m.kind === 'local' ? (g.turn === 'w' ? 'White to move' : 'Black to move') : this.myTurn ? 'Your move' : `${m.players[g.turn].name} to move`;
+    const who = m.kind === 'npc' && !this.myTurn ? 'Computer is thinking' : m.kind === 'local' ? (g.turn === 'w' ? 'White to move' : 'Black to move') : this.myTurn ? 'Your move' : `${m.players[g.turn].name} to move`;
     return g.inCheck ? `Check. ${who}` : who;
   }
 
   private actions(): Set<HudAction> {
     const s = new Set<HudAction>(['view', 'settings', 'menu']);
-    if (this.match && !this.match.game.result) s.add('resign');
+    const m = this.match;
+    if (!m) return s;
+    if (!m.game.result) s.add('resign');
+    if (m.kind === 'npc' && m.game.ply > (m.mine[0] === 'w' ? 0 : 1)) s.add('undo');
+    if (m.kind === 'npc' && this.myTurn) s.add('hint');
     return s;
   }
   private pressed(): Set<HudAction> { return new Set(this.settings.values.view === 'top' ? ['view'] : []); }
@@ -190,6 +230,8 @@ export class App {
       case 'settings': return settingsDialog(this);
       case 'menu': return this.askMenu();
       case 'resign': return this.askResign();
+      case 'undo': return this.undo();
+      case 'hint': return void this.hint();
     }
   }
 
@@ -276,6 +318,7 @@ export class App {
   private tick(dt: number, t: number): void {
     const m = this.match;
     if (m?.clock && !m.game.result) this.tickClock(m, m.clock);
+    if (this.npc) this.view.remote = this.npc.update(dt, this.view.busy);
     this.view.keyboardCursor = this.keyboard.cursor;
     this.view.update(dt, t, this.interaction);
     if (!m) this.stage.orbit(-dt * 12, 0);

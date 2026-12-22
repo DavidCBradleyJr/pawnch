@@ -1,5 +1,6 @@
 import type { App } from '../app';
 import type { GameResult, Promotion } from '../core/game';
+import type { Level } from '../npc/choose';
 import { prefersReducedMotion } from '../core/settings';
 import { tokenUrl } from '../render/pieces/tokens';
 import { button, h, segmented, slider, toggle } from './dom';
@@ -10,8 +11,27 @@ export function home(app: App): void {
       h('h1', {}, 'Paw', h('i', {}, 'n'), 'ch'),
       h('p', { class: 'tag' }, 'Chess where every capture is a fight. Pick up the pieces with your hand, a mouse or a finger.'),
       h('div', { class: 'stackv' },
-        button('Two players, one board', () => app.startLocal(), 'primary'),
+        button('Fight the computer', () => npcDialog(app), 'primary'),
         button('Settings', () => settingsDialog(app))),
+    ],
+  });
+}
+
+const LEVELS: Record<Level, string> = {
+  easy: 'Sees one move ahead and grabs what it can. Good for learning.',
+  medium: 'Plays sensibly, never misses a mate in one, but overlooks longer tactics.',
+  hard: 'Stockfish, held back to strong club level.',
+  expert: 'Stockfish with nothing held back. Expect to lose.',
+};
+
+export function npcDialog(app: App): void {
+  let level = (localStorage.getItem('pawnch.level') ?? 'easy') as Level, color: 'w' | 'b' | 'random' = 'w';
+  const note = h('p', { class: 'muted' }, LEVELS[level]);
+  app.dialogs.show({
+    kind: 'npc', title: 'Fight the computer', body: [
+      segmented('Level', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard'], ['expert', 'Expert']], level, (l) => { level = l; note.textContent = LEVELS[l]; }), note,
+      segmented('You play', [['w', 'White'], ['b', 'Black'], ['random', 'Random']], color, (c) => { color = c; }),
+      button('Start', () => { localStorage.setItem('pawnch.level', level); app.startNpc(level, color); }, 'primary'),
     ],
   });
 }
@@ -58,7 +78,7 @@ export function endText(app: App, r: GameResult): (Node | string)[] {
   const title = !r.winner ? 'Draw' : m.mine.length === 1 ? (m.mine[0] === r.winner ? 'You win' : 'You lose') : r.winner === 'w' ? 'White wins' : 'Black wins';
   return [
     h('h2', {}, title), h('p', { class: 'muted' }, REASON[r.reason].replace(/^./, (c) => c.toUpperCase())),
-    h('div', { class: 'actions' }, button('Play again', () => app.startLocal(), 'primary'), button('Menu', () => app.quitToMenu())),
+    h('div', { class: 'actions' }, button('Play again', () => app.again(), 'primary'), button('Menu', () => app.quitToMenu())),
     button('Look at the board', () => app.dialogs.close('over'), 'ghost'),
   ];
 }
