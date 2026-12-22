@@ -32,6 +32,8 @@ export class Stage {
   fps = 60;
   level: QualityLevel = 2;
   locked = false;
+  /** True while a hand is tracked, so the board holds still under it. */
+  orbitLocked = false;
   width = 1;
   height = 1;
   /** Space covered by UI, in CSS pixels, that the board should keep clear of. */
@@ -137,11 +139,11 @@ export class Stage {
     if (snap) this.yaw = side === 'w' ? 0 : Math.PI;
   }
   orbit(dx: number, dy: number): void {
-    if (this.mode !== 'arena') return;
+    if (this.mode === 'top' || this.orbitLocked) return;
     this.yawOffset -= dx * 0.006;
     this.tiltOffset = clamp(this.tiltOffset + dy * 0.004, -0.55, 0.62);
   }
-  zoom(f: number): void { if (this.mode !== 'hand') this.zoomFactor = clamp(this.zoomFactor * f, 0.5, 1.5); }
+  zoom(f: number): void { if (!this.orbitLocked) this.zoomFactor = clamp(this.zoomFactor * f, 0.5, 1.5); }
 
   /** Distance at which the whole board, with standing pieces, fits the free part of the screen. */
   private fit(): number {

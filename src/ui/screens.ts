@@ -49,13 +49,25 @@ export function promotionDialog(app: App): void {
   });
 }
 
+const GRAB = {
+  hold: 'Pinch to pick up. Open your fingers to put down.',
+  toggle: 'Pinch once to pick up. Pinch again to put down.',
+  hover: 'No pinching. Hold still over a piece, then over a square.',
+};
+
 export function settingsDialog(app: App): void {
-  const s = app.settings, v = s.values;
+  const s = app.settings, v = s.values, style = h('p', { class: 'muted' }, GRAB[v.grabStyle]);
   app.dialogs.show({
     kind: 'settings', title: 'Settings', body: [
       segmented('Fights', [['full', 'Full'], ['fast', 'Fast'], ['off', 'Off']], v.fights, (x) => s.set('fights', x)),
       prefersReducedMotion() ? h('p', { class: 'muted' }, 'Your system asks for reduced motion, so fights stay off.') : '',
       toggle('Confirm each move', v.confirmMoves, (x) => s.set('confirmMoves', x)),
+      h('h3', {}, 'Hand'),
+      segmented('Grab style', [['hold', 'Hold'], ['toggle', 'Toggle'], ['hover', 'Hover']], v.grabStyle, (x) => { s.set('grabStyle', x); style.textContent = GRAB[x]; }), style,
+      slider('Hand opacity', v.handOpacity, (x) => s.set('handOpacity', x), 0.05, 0.9),
+      toggle('Camera preview', v.showCamera, (x) => s.set('showCamera', x)),
+      button(v.calibration ? 'Calibrate again' : 'Calibrate', () => { app.dialogs.close('settings'); app.hand.calibrate(); }),
+      h('h3', {}, 'Display'),
       segmented('View', [['arena', 'Arena'], ['top', 'Top-down']], v.view, (x) => s.set('view', x)),
       toggle('Colorblind-safe colors', v.colorblind, (x) => s.set('colorblind', x)),
       segmented('Graphics', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], v.quality, (x) => s.set('quality', x)),

@@ -1,6 +1,7 @@
 import { Game, other, type Color, type MoveInput, type MoveRecord, type Square } from './core/game';
 import { ChessClock, type TimeControl } from './core/clock';
 import { effectiveFights, SettingsStore, type Settings } from './core/settings';
+import { HandMode } from './hand/hand-mode';
 import { Interaction } from './input/interaction';
 import { KeyboardInput } from './input/keyboard';
 import { PointerInput } from './input/pointer';
@@ -35,6 +36,7 @@ export class App {
   readonly dialogs: Dialogs;
   readonly hud: Hud;
   readonly keyboard: KeyboardInput;
+  readonly hand: HandMode;
   match: Match | null = null;
   private npc: Npc | null = null;
   /** Starts the same kind of game again. */
@@ -65,8 +67,9 @@ export class App {
       side: () => this.stage.side,
       isHolding: () => !!this.interaction.held,
       intercept: () => this.skipFight(),
-      active: () => undefined,
+      active: () => this.hand.standDown(),
     }, sink);
+    this.hand = new HandMode(this, ui);
     new PointerInput(canvas, {
       boardPoint: (x, y) => this.stage.boardPoint(x, y),
       pickPiece: (x, y, f) => this.view.pick(x, y, f),
@@ -76,7 +79,7 @@ export class App {
       interesting: (sq) => this.interesting(sq),
       isHolding: () => !!this.interaction.held,
       intercept: (phase) => this.view.fighting && (phase === 'up' ? this.skipFight() : true),
-      active: () => { this.keyboard.cursor = null; },
+      active: () => { this.keyboard.cursor = null; this.hand.standDown(); },
     }, sink);
 
     this.view.on('settled', () => this.refresh());
@@ -213,7 +216,7 @@ export class App {
   }
 
   private actions(): Set<HudAction> {
-    const s = new Set<HudAction>(['view', 'settings', 'menu']);
+    const s = new Set<HudAction>(['hand', 'view', 'settings', 'menu']);
     const m = this.match;
     if (!m) return s;
     if (!m.game.result) s.add('resign');
@@ -221,11 +224,20 @@ export class App {
     if (m.kind === 'npc' && this.myTurn) s.add('hint');
     return s;
   }
-  private pressed(): Set<HudAction> { return new Set(this.settings.values.view === 'top' ? ['view'] : []); }
+  private pressed(): Set<HudAction> {
+    const s = new Set<HudAction>();
+    if (this.settings.values.view === 'top') s.add('view');
+    if (this.hand.enabled) s.add('hand');
+    return s;
+  }
+
+  /** Hand mode went on or off: switch between the free and the steep, locked camera. */
+  handChanged(): void { this.updateCamera(); this.refresh(); }
 
   action(a: HudAction): void {
     const s = this.settings;
     switch (a) {
+      case 'hand': return this.hand.toggle();
       case 'view': return s.set('view', s.values.view === 'top' ? 'arena' : 'top');
       case 'settings': return settingsDialog(this);
       case 'menu': return this.askMenu();
@@ -289,6 +301,7 @@ export class App {
     const v = this.settings.values;
     if (k === 'colorblind') this.view.setPalette(v.colorblind ? COLORBLIND : STANDARD);
     if (k === 'view') this.updateCamera();
+    if (k === 'grabStyle' || k === 'calibration' || k === 'showCamera') this.hand.applySettings();
     if (k === 'quality') {
       const phone = matchMedia('(pointer: coarse)').matches;
       const fixed = { low: 0, medium: 1, high: 2 }[v.quality as string] as QualityLevel | undefined;
@@ -300,7 +313,7 @@ export class App {
 
   private updateCamera(): void {
     const top = this.settings.values.view === 'top';
-    this.stage.setMode(top ? 'top' : 'arena');
+    this.stage.setMode(top ? 'top' : this.hand.enabled ? 'hand' : 'arena');
     this.view.setFlat(top);
   }
 
@@ -319,6 +332,9 @@ export class App {
     const m = this.match;
     if (m?.clock && !m.game.result) this.tickClock(m, m.clock);
     if (this.npc) this.view.remote = this.npc.update(dt, this.view.busy);
+    this.view.extraShadows.length = 0;
+    this.hand.update(dt, performance.now());
+    this.stage.orbitLocked = this.hand.active;
     this.view.keyboardCursor = this.keyboard.cursor;
     this.view.update(dt, t, this.interaction);
     if (!m) this.stage.orbit(-dt * 12, 0);
