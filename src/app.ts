@@ -3,6 +3,9 @@ import { Game, other, type Color, type MoveInput, type MoveRecord, type Square }
 import { ChessClock, type TimeControl } from './core/clock';
 import { effectiveFights, SettingsStore, type Settings } from './core/settings';
 import { HandMode } from './hand/hand-mode';
+import { Audio } from './audio/audio';
+import { canRecord, ClipRecorder, type Shape } from './clip/recorder';
+import { DebugPanel, clipDialog, menuDialog } from './ui/extras';
 import { Interaction } from './input/interaction';
 import { KeyboardInput } from './input/keyboard';
 import { PointerInput } from './input/pointer';
@@ -42,6 +45,9 @@ export class App {
   readonly keyboard: KeyboardInput;
   readonly hand: HandMode;
   readonly online: Online;
+  readonly audio: Audio;
+  private recorder: ClipRecorder;
+  private debug: DebugPanel;
   match: Match | null = null;
   private npc: Npc | null = null;
   /** Starts the same kind of game again. */
@@ -55,6 +61,10 @@ export class App {
     this.stage = new Stage(canvas, palette);
     this.view = new BoardView(this.stage, palette);
     this.director = new Director(this.stage, this.view, () => this.fights);
+    this.audio = new Audio(() => this.settings.values);
+    this.director.sound = (c, g) => this.audio.play(c, g);
+    this.recorder = new ClipRecorder(this);
+    this.debug = new DebugPanel(this, ui);
     this.dialogs = new Dialogs(ui);
     this.hud = new Hud(ui, (a) => this.action(a));
     ui.append(this.toasts, this.prompt);
@@ -68,12 +78,11 @@ export class App {
     this.interaction.on('promotion', () => promotionDialog(this));
     this.interaction.on('confirm', () => this.askConfirm());
 
-    const sink = (e: InputEvent) => {
-      // A pinch is a hand's tap: it skips a fight.
-      if (e.source === 'hand' && e.type === 'grab' && this.skipFight()) return;
-      if (e.type !== 'grab') this.pointer = { at: e.point, time: performance.now() };
-      this.interaction.handle(e);
-    };
+    this.interaction.on('grab', () => this.audio.play('lift'));
+    this.interaction.on('return', () => this.audio.play('return'));
+    this.view.on('land', ({ type }) => this.audio.play('place', { p: 0.7, n: 0.85, b: 0.85, r: 1, q: 1, k: 1 }[type]));
+
+    const sink = (e: InputEvent) => this.feed(e);
     this.keyboard = new KeyboardInput({
       enabled: () => !!this.match && !this.dialogs.open,
       side: () => this.stage.side,
@@ -95,7 +104,8 @@ export class App {
       active: () => { this.keyboard.cursor = null; this.hand.standDown(); },
     }, sink);
 
-    this.view.on('settled', () => this.refresh());
+    this.view.on('settled', (rec) => { this.refresh(); if (rec.check && !rec.checkmate) this.audio.play('check'); });
+    addEventListener('keydown', (e) => { if (e.key === '`') this.settings.set('debug', !this.settings.values.debug); });
     this.settings.on('change', (k) => this.applySetting(k));
     addEventListener('resize', () => this.layout());
     document.addEventListener('visibilitychange', () => { this.last = performance.now(); });
@@ -103,7 +113,16 @@ export class App {
     this.showBoard(new Game());
   }
 
+  /** The one way in for every kind of input. */
+  feed(e: InputEvent): void {
+    // A pinch is a hand's tap: it skips a fight.
+    if (e.source === 'hand' && e.type === 'grab' && this.skipFight()) return;
+    if (e.type !== 'grab') this.pointer = { at: e.point, time: performance.now() };
+    if (!this.recorder.active) this.interaction.handle(e);
+  }
+
   start(): void {
+    void this.view.factory.load().then(() => { if (!this.view.fighting) this.restoreBoard(true); }, () => this.toast('A custom piece model could not be loaded.', true));
     this.layout();
     home(this);
     void this.online.resumeFromAddress();
@@ -126,10 +145,11 @@ export class App {
     this.showBoard(match.game);
     this.offs = [
       match.game.on('move', (rec) => this.onMove(rec)),
-      match.game.on('reset', () => { this.showBoard(match.game); this.interaction.refresh(); }),
+      match.game.on('reset', () => { if (this.recorder.active) return; this.showBoard(match.game); this.interaction.refresh(); }),
       match.game.on('over', () => this.onOver()),
     ];
     this.hud.show(true);
+    this.audio.play('start');
     this.layout();
     this.refresh();
     if (match.game.result) this.onOver();
@@ -200,7 +220,7 @@ export class App {
     const m = this.match!;
     if (m.kind !== 'net') m.clock?.moved(rec.color, !!rec.captured);
     this.view.hint = null;
-    this.view.applyMove(rec);
+    if (!this.recorder.active) this.view.applyMove(rec);
     this.interaction.refresh();
     this.refresh();
   }
@@ -212,7 +232,28 @@ export class App {
     const result = this.match!.game.result!;
     const match = this.match;
     const show = () => { if (this.match === match) { this.dialogs.show({ kind: 'over', body: endText(this, result) }); this.online.rematchButton(); } };
+    const { winner, reason } = result;
+    setTimeout(() => this.audio.play(reason === 'checkmate' ? 'mate' : winner ? 'fall' : 'draw'), this.view.busy ? 1600 : 0);
     if (this.view.busy) { const off = this.view.on('settled', () => { off(); setTimeout(show, 700); }); } else setTimeout(show, 700);
+  }
+
+  /** Redraws the real position after something else used the board. */
+  restoreBoard(rebuild = false): void {
+    const g = this.match?.game ?? new Game();
+    if (rebuild) this.view.sync([], false);
+    this.view.sync(g.board(), false);
+    const last = g.last;
+    if (last?.checkmate) { const k = this.view.at(g.kingSquare(g.turn)); if (k) k.fallen = true; }
+    this.interaction.refresh();
+    this.refresh();
+  }
+
+  get canClip(): boolean { return canRecord() && !!this.director.last && !this.view.fighting && !this.recorder.active; }
+  film(shape: Shape, onprogress: (u: number) => void): Promise<File> { return this.recorder.record(this.director.last!, this.director.before, shape, onprogress); }
+
+  pgn(): string {
+    const m = this.match!, name = (c: Color) => m.players[c].name + (m.players[c].note ? ` (${m.players[c].note})` : '');
+    return m.game.pgn({ Event: m.kind === 'npc' ? 'Pawnch game against the computer' : 'Pawnch game', Date: new Date().toISOString().slice(0, 10).replaceAll('-', '.'), White: name('w'), Black: name('b') });
   }
 
   private showBoard(g: Game): void { this.view.sync(g.board()); this.refresh(); }
@@ -244,6 +285,7 @@ export class App {
     const s = new Set<HudAction>(['hand', 'view', 'settings', 'menu']);
     const m = this.match;
     if (!m) return s;
+    if (this.canClip) s.add('clip');
     if (!m.game.result) s.add('resign');
     if (m.kind === 'net' && this.online.connected) { s.add('emote'); if (!m.game.result) s.add('draw'); }
     if (m.kind === 'npc' && m.game.ply > (m.mine[0] === 'w' ? 0 : 1)) s.add('undo');
@@ -266,7 +308,8 @@ export class App {
       case 'hand': return this.hand.toggle();
       case 'view': return s.set('view', s.values.view === 'top' ? 'arena' : 'top');
       case 'settings': return settingsDialog(this);
-      case 'menu': return this.askMenu();
+      case 'menu': return menuDialog(this);
+      case 'clip': return clipDialog(this);
       case 'resign': return this.askResign();
       case 'draw': return this.online.session?.offerDraw();
       case 'emote': return this.online.emotes();
@@ -290,7 +333,7 @@ export class App {
     this.ask('resign', 'Resign this game?', 'Your opponent gets the win.', [
       ['Resign', () => this.resign(), 'primary'], ['Keep playing', () => undefined]]);
   }
-  private askMenu(): void {
+  askLeave(): void {
     if (!this.match || this.match.game.result) return this.quitToMenu();
     this.ask('leave', 'Leave this game?', this.match.kind === 'net' ? 'You can come back to it from the menu or with the same link.' : 'This game will not be saved.', [
       ['Leave', () => this.quitToMenu(), 'primary'], ['Stay', () => undefined]]);
@@ -363,6 +406,7 @@ export class App {
     if (k === 'colorblind') this.view.setPalette(v.colorblind ? COLORBLIND : STANDARD);
     if (k === 'view') this.updateCamera();
     if (k === 'grabStyle' || k === 'calibration' || k === 'showCamera') this.hand.applySettings();
+    if (/^(sfx|ambience)/.test(k)) this.audio.apply();
     if (k === 'quality') {
       const phone = matchMedia('(pointer: coarse)').matches;
       const fixed = { low: 0, medium: 1, high: 2 }[v.quality as string] as QualityLevel | undefined;
@@ -384,7 +428,11 @@ export class App {
     const now = performance.now(), ms = now - this.last;
     this.last = now;
     const dt = Math.min(ms / 1000, 0.1), t = now / 1000;
-    this.stage.adapt(ms, matchMedia('(pointer: coarse)').matches ? 30 : 52);
+    const phone = matchMedia('(pointer: coarse)').matches;
+    if (!this.recorder.active) this.stage.adapt(ms, phone ? 30 : 52);
+    // Tracking always runs slower than drawing, and gives way first when the device struggles.
+    this.hand.tracker.minGap = this.stage.fps < (phone ? 28 : 45) ? 62 : phone ? 48 : 30;
+    if (this.recorder.active) { this.recorder.frame(dt, t); return; }
     this.tick(dt, t);
     this.stage.render();
   }
@@ -401,6 +449,7 @@ export class App {
     this.view.keyboardCursor = this.keyboard.cursor;
     this.view.update(dt, t, this.interaction);
     this.director.update(dt);
+    this.debug.update(dt);
     this.prompt.hidden = !(this.director.swipeOpen && this.director.roomy);
     if (!m) this.stage.orbit(-dt * 12, 0);
     this.stage.update(dt, t);

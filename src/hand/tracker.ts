@@ -38,7 +38,9 @@ export class HandTracker {
   private lastTime = 0;
   private lastResult = 0;
   private run = 0;
-  /** Only used by the main-thread fallback: at most this often, in ms. */
+  /** At most one detection per this many ms. The app raises it when drawing falls behind. */
+  minGap = 0;
+  /** Only used by the main-thread fallback. */
   private pace = 0;
 
   constructor() { this.video.playsInline = true; this.video.muted = true; }
@@ -134,7 +136,7 @@ export class HandTracker {
       const now = performance.now();
       // A detection that never comes back must not freeze tracking for good.
       if (this.busy && now - this.sentAt > 4000) { this.busy = false; if (this.worker) void this.demote(this.worker); }
-      if (!this.busy && this.video.videoWidth && now - this.lastTime >= this.pace && now > this.lastTime) {
+      if (!this.busy && this.video.videoWidth && now - this.lastTime >= Math.max(this.pace, this.minGap) && now > this.lastTime) {
         this.lastTime = now;
         if (this.worker && this.mode !== 'off') {
           this.busy = true; this.sentAt = now;

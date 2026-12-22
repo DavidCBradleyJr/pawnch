@@ -1,0 +1,37 @@
+name: Test and deploy
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+        env:
+          VITE_SOURCE_URL: https://github.com/${{ github.repository }}
+          # Optional. Set these under Settings > Secrets and variables > Actions > Variables.
+          VITE_TURN_ENDPOINT: ${{ vars.VITE_TURN_ENDPOINT }}
+          VITE_NOSTR_RELAYS: ${{ vars.VITE_NOSTR_RELAYS }}
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: dist }
+
+  # Runs once GitHub Pages is switched on: Settings > Pages > Source > GitHub Actions.
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

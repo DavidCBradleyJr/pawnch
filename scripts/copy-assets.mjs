@@ -31,3 +31,11 @@ if (!existsSync(MODEL)) {
 }
 const sha = createHash('sha256').update(await readFile(MODEL)).digest('hex');
 if (sha !== MODEL_SHA) throw new Error(`Hand model checksum mismatch: ${sha}`);
+
+// Full licence texts of everything that ships in the build.
+const texts = await Promise.all([
+  ['Three.js (MIT)', 'node_modules/three/LICENSE'], ['chess.js (BSD-2-Clause)', 'node_modules/chess.js/LICENSE'], ['Trystero (MIT)', 'node_modules/trystero/LICENSE'],
+  ['noble-secp256k1 (MIT), used by Trystero', 'node_modules/@noble/secp256k1/LICENSE'], ['MediaPipe Tasks Vision (Apache-2.0)', 'node_modules/@mediapipe/tasks-vision/LICENSE'],
+  ['Archivo typeface (OFL-1.1)', 'node_modules/@fontsource-variable/archivo/LICENSE'], ['Stockfish.js (GPL-3.0)', 'node_modules/stockfish/Copying.txt'],
+].map(async ([name, file]) => `${'='.repeat(78)}\n${name}\n${'='.repeat(78)}\n\n${await readFile(file, 'utf8')}\n`));
+await writeFile('public/THIRD_PARTY.txt', texts.join('\n'));

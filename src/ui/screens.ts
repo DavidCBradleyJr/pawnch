@@ -2,6 +2,7 @@ import type { App } from '../app';
 import type { GameResult, Promotion } from '../core/game';
 import type { Level } from '../npc/choose';
 import { prefersReducedMotion } from '../core/settings';
+import { creditsDialog, shareRow } from './extras';
 import { tokenUrl } from '../render/pieces/tokens';
 import { button, h, segmented, slider, toggle } from './dom';
 
@@ -14,7 +15,8 @@ export function home(app: App): void {
         button('Fight the computer', () => npcDialog(app), 'primary'),
         button('Play a friend online', () => app.online.lobby()),
         app.online.resumeButton(),
-        button('Settings', () => settingsDialog(app))),
+        button('Settings', () => settingsDialog(app)),
+        button('Credits and source code', () => creditsDialog(app), 'ghost')),
     ],
   });
 }
@@ -78,6 +80,8 @@ export function settingsDialog(app: App): void {
       slider('Effects volume', v.sfxVolume, (x) => s.set('sfxVolume', x)),
       toggle('Ambience', !v.ambienceMuted, (x) => s.set('ambienceMuted', !x)),
       slider('Ambience volume', v.ambienceVolume, (x) => s.set('ambienceVolume', x)),
+      h('h3', {}, 'Advanced'),
+      toggle('Debug panel', v.debug, (x) => s.set('debug', x), 'Frame rate, tracking, pinch and connection'),
     ],
   });
 }
@@ -93,6 +97,7 @@ export function endText(app: App, r: GameResult): (Node | string)[] {
   return [
     h('h2', {}, title), h('p', { class: 'muted' }, REASON[r.reason].replace(/^./, (c) => c.toUpperCase())),
     h('div', { class: 'actions' }, m.kind === 'net' ? button('Rematch, swap colors', () => app.again(), 'primary', { 'data-rematch': '' }) : button('Play again', () => app.again(), 'primary'), button('Menu', () => app.quitToMenu())),
+    shareRow(app),
     button('Look at the board', () => app.dialogs.close('over'), 'ghost'),
   ];
 }

@@ -70,13 +70,14 @@ export class Finale extends Scene {
     const dx = x - kx, dz = z - kz, f = dx * this.dir.x + dz * this.dir.z, s = -dx * this.dir.z + dz * this.dir.x;
     if (f < 0 && f > -this.reachF && Math.abs(s) < 0.8) return true;
     if (!c) return false;
+    if (Math.hypot(c.pos.x - x, c.pos.z - z) < 1.8) return true;
     const ex = c.pos.x - c.look.x, ez = c.pos.z - c.look.z, u = ((x - c.look.x) * ex + (z - c.look.z) * ez) / (ex * ex + ez * ez);
     return u > 0 && u < 1.1 && Math.hypot(x - c.look.x - u * ex, z - c.look.z - u * ez) < 1.1;
   }
 
   protected camera(t: number): void {
     if (t > this.score.end - 0.3 && !this.held) return;
-    const { stage } = this.theatre, tall = Math.max(1, 1.2 / (stage.width / stage.height)) ** 0.8, k = this.side;
+    const { stage } = this.theatre, tall = Math.max(1, 1.2 / (stage.width / stage.height)) ** 0.5, k = this.side;
     const cut = this.strike * 0.72, look = new THREE.Vector3(), pos = new THREE.Vector3();
     if (t < cut) {
       // Low and close on the mating piece, looking past it at the king.

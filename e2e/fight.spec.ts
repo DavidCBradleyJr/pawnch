@@ -8,8 +8,9 @@ declare const pawnch: any;
 
 const capture = (page: import('@playwright/test').Page) => page.evaluate((f) => {
   pawnch.startLocal(f, { initial: 60000, increment: 0 });
+  const at = performance.now();
   pawnch.match.game.move({ from: 'e4', to: 'd5' });
-  return { fen: pawnch.match.game.fen, fighting: pawnch.view.fighting };
+  return { at, fen: pawnch.match.game.fen, fighting: pawnch.view.fighting };
 }, START);
 const settled = (page: import('@playwright/test').Page) => expect.poll(() => page.evaluate(() => pawnch.view.busy), { timeout: 20000 }).toBe(false);
 /** Stops real time and steps the animation clock until something is true. */
@@ -25,13 +26,17 @@ const shown = (page: import('@playwright/test').Page) => page.evaluate(() => [..
 test('full, fast, skipped and disabled fights end in the same position', async ({ page }) => {
   await open(page);
   const seen: string[][] = [];
-  for (const how of ['full', 'fast', 'off', 'skip', 'key'] as const) {
-    await page.evaluate((m) => pawnch.settings.set('fights', m), how === 'skip' || how === 'key' ? 'full' : how);
+  for (const how of ['full', 'fast', 'off', 'skip', 'key', 'pinch'] as const) {
+    await page.evaluate((m) => pawnch.settings.set('fights', m), how === 'skip' || how === 'key' || how === 'pinch' ? 'full' : how);
     const r = await capture(page);
-    expect(r.fen).toBe(AFTER); // the move is final before the fight starts
+    expect(r.fen).toBe(AFTER);
     expect(r.fighting).toBe(how !== 'off');
     if (how === 'skip') { await page.mouse.click(500, 300); expect(await page.evaluate(() => pawnch.view.fighting)).toBe(false); }
+    if (how === 'pinch') { await page.evaluate(() => pawnch.feed({ type: 'grab', source: 'hand', point: { x: 0, z: 0 }, time: performance.now() })); expect(await page.evaluate(() => pawnch.view.fighting)).toBe(false); }
     if (how === 'key') { await page.keyboard.press('x'); expect(await page.evaluate(() => pawnch.view.fighting)).toBe(false); }
+    // Three seconds after the capture the next clock starts, no sooner and no later, whatever the fight does.
+    const used = await page.evaluate((at) => { const now = performance.now(); return [60000 - pawnch.match.clock.remaining('b'), Math.max(0, now - at - 3000)]; }, r.at);
+    expect(Math.abs(used[0] - used[1])).toBeLessThan(150);
     await settled(page);
     expect(await fen(page)).toBe(AFTER);
     // Ducked pieces rise again; compare once everything is still.

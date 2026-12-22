@@ -45,7 +45,7 @@ export class HandMode {
   private guide: ReturnType<typeof guide> | null = null;
 
   constructor(private app: App, private ui: HTMLElement) {
-    this.input = new HandInput((e) => { if (!this.yielded) app.interaction.handle(e); }, () => {
+    this.input = new HandInput((e) => { if (!this.yielded) app.feed(e); }, () => {
       const i = app.interaction, held = i.held?.source === 'hand' && !i.held.selected ? i.held : null;
       return { hover: i.source === 'hand' ? i.hover : null, held, menu: app.dialogs.open ? (this.over ? this.over.textContent ?? 'button' : '') : null };
     });
@@ -166,7 +166,7 @@ export class HandMode {
 
     if (dialogs.open) this.aimAtButtons(v.aim); else { this.cursor.hidden = true; this.mark(null); }
     this.input.update(dt, now);
-    if (dialogs.open || !v.visible || this.yielded) { this.silhouette.hide(dt); return; }
+    if (dialogs.open || !v.visible || this.yielded || view.fighting) { this.silhouette.hide(dt); return; }
 
     const held = interaction.held?.source === 'hand' ? interaction.held : null;
     const target = held ? view.at(held.from) : interaction.hover ? view.at(interaction.hover) : undefined;

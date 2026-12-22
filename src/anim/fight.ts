@@ -164,8 +164,9 @@ export class Fight extends Scene {
     if (f > -this.reach - 0.5 && f < 0.95 && Math.abs(s) < 0.8) return true;
     const c = this.theatre.stage.shot?.pos;
     if (!c) return false;
+    if (Math.hypot(c.x - x, c.z - z) < 2.1) return true;
     const e = this.local(c.x, c.z), m = -this.reach / 2, u = ((f - m) * (e.f - m) + s * e.s) / ((e.f - m) ** 2 + e.s ** 2);
-    return u > 0 && u < 1.15 && Math.hypot(f - m - u * (e.f - m), s - u * e.s) < 1.05 + u * 0.4;
+    return u > 0 && u < 1.15 && Math.hypot(f - m - u * (e.f - m), s - u * e.s) < 1.15 + u * 0.7;
   }
 
   /** Smoothed centre, spread and height of the action, so leaps and charges stay in frame. */
@@ -178,7 +179,7 @@ export class Fight extends Scene {
     const want = { mid: this.broken ? f * 0.3 : Math.min(f, 0) * 0.48, gap: Math.max(0, Math.abs(f) - this.reach), up: Math.max(0, body.y - 0.3) }, now = (this.focus ??= want), q = 1 - Math.exp(-dt * 11);
     now.mid += (want.mid - now.mid) * q; now.gap += (want.gap - now.gap) * q; now.up += (want.up - now.up) * q;
     const mid = now.mid;
-    const tall = Math.max(1, 1.25 / (stage.width / stage.height)), far = (plan.long ? 1 : plan.exchangeTime ? 1.12 : 1.45) * tall ** 0.8 * (this.reach > 1.4 ? 1.18 : 1) * (1 + now.gap * 0.22 + now.up * 0.3);
+    const tall = Math.max(1, 1.25 / (stage.width / stage.height)), far = (plan.long ? 1 : plan.exchangeTime ? 1.12 : 1.45) * tall ** 0.62 * (this.reach > 1.4 ? 1.18 : 1) * (1 + now.gap * 0.22 * tall + now.up * 0.3);
     let pos: [number, number, number], look: [number, number, number] = [mid, 0, 0.55], fov = 38;
     switch (plan.camera) {
       case 'side': pos = [mid - 0.5 + u * 0.9, 3.5 - u * 0.5, 1.15 - u * 0.2]; break;

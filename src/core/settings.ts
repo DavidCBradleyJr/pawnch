@@ -22,12 +22,13 @@ export interface Settings {
   ambienceVolume: number;
   ambienceMuted: boolean;
   calibration: HandCalibration | null;
+  debug: boolean;
 }
 
 const DEFAULTS: Settings = {
   fights: 'full', confirmMoves: false, grabStyle: 'hold', handOpacity: 0.35, showCamera: true,
   view: 'arena', colorblind: false, quality: 'auto',
-  sfxVolume: 0.8, sfxMuted: false, ambienceVolume: 0.35, ambienceMuted: false, calibration: null,
+  sfxVolume: 0.8, sfxMuted: false, ambienceVolume: 0.35, ambienceMuted: false, calibration: null, debug: false,
 };
 const KEY = 'pawnch.settings.v1';
 
